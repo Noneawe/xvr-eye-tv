@@ -449,4 +449,10 @@
     <string name="tv_fit">Dopasuj</string>
     <string name="tv_no_rec_day">Brak nagrań tego dnia</string>
     <string name="tv_prev_rec">Poprzednie nagranie</string>
+    <string name="tv_timeline_hint">◀ ▶ przesuwanie po dobie (przytrzymaj = szybciej)</string>
+    <string name="tv_prev_event">Poprzednie zdarzenie</string>
+    <string name="tv_next_event">Następne zdarzenie</string>
+    <string name="tv_recent">Ostatnie</string>
+    <string name="tv_recent_n">%d min wstecz</string>
+    <string name="tv_legend">Niebieski – nagranie · Pomarańczowy – zdarzenie (ruch)</string>
 </resources>
