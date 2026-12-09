@@ -18,7 +18,7 @@ play back recordings with a remote control. It is the big-screen sibling of the 
 | Recorders, channels | Arrows move, **OK** opens, **Back** goes up (Back on the recorder list leaves the app) |
 | Channels | **Menu** (or Info) opens the recordings of the focused channel |
 | Live | **◀ ▶**, **CH+/CH-** or a **number** change channel; **OK** shows the control bar: previous/next channel, recordings, HD/SD, fit/fill |
-| Recordings | **◀ ▶** seek, hold to go faster; **OK** pause; **▲ ▼** control bar. **▲** from the buttons focuses the day bar: **◀ ▶** move along the day in big steps (1, 5, 15, 30 min). The bar has previous/next recording, ±10 s, previous/next **event**, **Recent** (1, 2, 5, 10 min back from the recorder's clock), speed 0.5–11×, HD/SD, day, channel; Media Next/Previous jump between events |
+| Recordings | **◀ ▶** seek, hold to go faster; **OK** pause; **▲ ▼** control bar. **▲** from the buttons focuses the day bar: **◀ ▶** move along the day in big steps (1, 5, 15, 30 min). The bar has previous/next recording, ±10 s, previous/next **event**, **Recent** (1, 2, 5, 10 min back from the recorder's clock), **Zoom in/out** (second bar: 1 h, 15 min; finer seeking), speed 0.5–11×, HD/SD, day, channel; Media Next/Previous jump between events |
 | Recorder form | **OK** on a field opens the keyboard, **Back** closes it |
 
 The design rationale is in [docs/TV_DESIGN.md](docs/TV_DESIGN.md).
@@ -28,7 +28,7 @@ The design rationale is in [docs/TV_DESIGN.md](docs/TV_DESIGN.md).
 - Recorders with 10-foot cards, language picker with flags (15 languages: en, es, es-419, pt, fr, de, it, zh, ja, pl, uk, bg, ro, fi, sv, nb)
 - Channel grid with live thumbnails of the sub stream, kept in memory only
 - Live view, main (HD) or sub (SD) stream, picture fitted or filled
-- Recordings: day map (24 h bar; blue = recorded, orange = motion events), event jumps, "Recent" menu, seek, speed, previous/next recording, day and channel change
+- Recordings: day map (24 h bar; blue = recorded, orange = motion events), event jumps, zoom (1 h / 15 min bar), "Recent" menu, seek, speed, previous/next recording, day and channel change
 - Only protocol commands confirmed on real recorders are used; the app reads only, it never changes a recorder
 
 Not on TV (use the phone app): saving clips, recorder settings and management, accounts, app lock.

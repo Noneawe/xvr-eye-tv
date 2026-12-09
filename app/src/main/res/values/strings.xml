@@ -453,6 +453,8 @@
     <string name="tv_prev_event">Previous event</string>
     <string name="tv_next_event">Next event</string>
     <string name="tv_recent">Recent</string>
+    <string name="tv_zoom_in">Zoom in</string>
+    <string name="tv_zoom_out">Zoom out</string>
     <string name="tv_recent_n">%d min ago</string>
     <string name="tv_legend">Blue – recording · Orange – event (motion)</string>
 </resources>
