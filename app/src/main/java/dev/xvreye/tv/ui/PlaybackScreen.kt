@@ -74,6 +74,8 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
     var recentOpen by remember { mutableStateOf(false) }
     var clockOffset by remember { mutableStateOf(java.time.Duration.ZERO) }   // recorder clock minus this device's clock
     var timelineFocus by remember { mutableStateOf(false) }
+    var zoomSpan by remember { mutableIntStateOf(0) }      // minutes shown in the magnified bar (0 = off, 60, 15)
+    var zoomStart by remember { mutableIntStateOf(0) }     // first minute of the day in that bar
     fun devNow(): LocalDateTime = LocalDateTime.now().plus(clockOffset)
     val job = remember(d) { StreamJob(d) }
     DisposableEffect(job) { onDispose { job.stop() } }
@@ -116,9 +118,27 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
     LaunchedEffect(scrub) { scrub?.let { delay(700); scrub = null; seekTo(it) } }
     fun scrubBy(dir: Int, repeat: Int, coarse: Boolean = false) {
         val base = scrub ?: nowPos() ?: return
-        val step = if (coarse) when { repeat < 3 -> 60L; repeat < 8 -> 300L; repeat < 16 -> 900L; else -> 1800L }
+        val step = if (coarse) when (zoomSpan) {
+                60 -> when { repeat < 3 -> 10L; repeat < 8 -> 30L; repeat < 16 -> 60L; else -> 300L }
+                15 -> when { repeat < 3 -> 2L; repeat < 8 -> 5L; repeat < 16 -> 15L; else -> 60L }
+                else -> when { repeat < 3 -> 60L; repeat < 8 -> 300L; repeat < 16 -> 900L; else -> 1800L }
+            }
             else when { repeat < 4 -> 10L; repeat < 12 -> 30L; repeat < 24 -> 60L; else -> 300L }
         scrub = base.plusSeconds(dir * step)
+    }
+    // zoom: the magnified bar is frozen around the position it was opened at and follows only when the position leaves it
+    fun zoomTo(span: Int) {
+        zoomSpan = span
+        val c = (scrub ?: nowPos())?.takeIf { it.toLocalDate() == day }?.let { it.hour * 60 + it.minute } ?: (minutes?.indexOfLast { it != 0 }?.takeIf { it >= 0 } ?: 720)
+        zoomStart = (c - span / 2).coerceIn(0, 1440 - span.coerceAtLeast(1))
+    }
+    fun zoomIn() = zoomTo(when (zoomSpan) { 0 -> 60; 60 -> 15; else -> 15 })
+    fun zoomOut() = if (zoomSpan == 15) zoomTo(60) else zoomSpan = 0
+    LaunchedEffect(scrub, job.position, zoomSpan) {
+        if (zoomSpan == 0) return@LaunchedEffect
+        val p = (scrub ?: job.position)?.takeIf { it.toLocalDate() == day } ?: return@LaunchedEffect
+        val c = p.hour * 60 + p.minute
+        if (c < zoomStart || c >= zoomStart + zoomSpan) zoomStart = (c - zoomSpan / 2).coerceIn(0, 1440 - zoomSpan)
     }
     fun nextRec(): LocalDateTime? {
         val m = minutes ?: return null
@@ -202,7 +222,7 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
             Text(day.format(DayFmt), Modifier.pill(), style = MaterialTheme.typography.titleLarge, color = Color.White)
         }
         if (stripVisible) {
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (bar) 560.dp else 170.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE000000)))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (bar) 620.dp else if (zoomSpan > 0) 250.dp else 170.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE000000)))))
             Column(Modifier.align(Alignment.BottomCenter).padding(ScreenPadding), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val tlMod = if (bar) Modifier.fillMaxWidth()
                     .onFocusChanged { timelineFocus = it.hasFocus }
@@ -217,7 +237,7 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
                         }
                     }.focusable().padding(10.dp)
                 else Modifier.fillMaxWidth()
-                TvTimeline(minutes, job.position?.takeIf { it.toLocalDate() == day } ?: lastPos?.takeIf { it.toLocalDate() == day }, scrub, tlMod, focused = bar && timelineFocus)
+                TvTimeline(minutes, job.position?.takeIf { it.toLocalDate() == day } ?: lastPos?.takeIf { it.toLocalDate() == day }, scrub, tlMod, focused = bar && timelineFocus, zoomStart = zoomStart, zoomSpan = zoomSpan)
                 if (bar) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button({ prevRec()?.let { seekTo(it) } }) { Icon(Icons.Default.SkipPrevious, t(R.string.tv_prev_rec)) }
@@ -236,6 +256,8 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
                         Button({ prevEvent()?.let { seekTo(it) } }, enabled = prevEvent() != null) { Icon(Icons.Default.NotificationsActive, null); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.NavigateBefore, t(R.string.tv_prev_event)) }
                         Button({ nextEvent()?.let { seekTo(it) } }, enabled = nextEvent() != null) { Icon(Icons.AutoMirrored.Filled.NavigateNext, t(R.string.tv_next_event)); Spacer(Modifier.width(4.dp)); Icon(Icons.Default.NotificationsActive, null) }
                         Button({ recentOpen = !recentOpen }) { Icon(Icons.Default.History, null); Spacer(Modifier.width(6.dp)); Text(t(R.string.tv_recent) + if (recentOpen) " ▴" else " ▾") }
+                        Button({ zoomIn() }, enabled = zoomSpan != 15) { Icon(Icons.Default.ZoomIn, null); Spacer(Modifier.width(4.dp)); Text(t(R.string.tv_zoom_in)) }
+                        Button({ zoomOut() }, enabled = zoomSpan != 0) { Icon(Icons.Default.ZoomOut, null); Spacer(Modifier.width(4.dp)); Text(t(R.string.tv_zoom_out)) }
                         Spacer(Modifier.width(24.dp))
                         Button({ day = day.minusDays(1) }) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, t(R.string.prev_day)); Text(t(R.string.prev_day)) }
                         Button({ day = day.plusDays(1) }, enabled = day < devNow().toLocalDate()) { Text(t(R.string.next_day)); Icon(Icons.AutoMirrored.Filled.NavigateNext, t(R.string.next_day)) }
