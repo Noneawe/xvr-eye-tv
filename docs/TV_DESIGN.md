@@ -28,7 +28,7 @@ badly calibrated, and the edges of the picture may be cropped (overscan).
 Live: `Left`/`Right` or `CH+`/`CH-` or a number key = channel; `OK`/`Up`/`Down` = control bar (hides after 6 s without a key).
 Recordings: `Left`/`Right` = seek (10 s per press; hold: 30 s, 1 min, 5 min steps; the seek is sent when the key rests for 0.7 s);
 `OK` = pause or resume; `Up`/`Down` = control bar; play/pause, fast-forward (+30 s), rewind (-30 s), next and previous media keys work at any time;
-`CH+`/`CH-` = other channel. Channels grid: `OK` = live, `Menu` (or Info) = recordings of that channel.
+`CH+`/`CH-` = other channel. With the control bar open the day bar itself takes focus (`Up` from the buttons): `Left`/`Right` move 1, 5, 15, 30 min per step. Events are the motion minutes of the recorder's day map (bit 1); motion less than 3 minutes apart counts as one event. Media Next/Previous (and the bell buttons) jump to the next/previous event. "Recent" expands 1/2/5/10 min buttons; the time is the recorder's clock (OPTimeQuery), not the TV's. Channels grid: `OK` = live, `Menu` (or Info) = recordings of that channel.
 
 ## Not copied from the phone app
 

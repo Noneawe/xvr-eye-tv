@@ -29,12 +29,13 @@ private val Clock = DateTimeFormatter.ofPattern("HH:mm:ss")
  * [minutes] is the recorder's per-minute day map (0 = nothing recorded).
  */
 @Composable
-fun TvTimeline(minutes: IntArray?, position: LocalDateTime?, scrub: LocalDateTime?, modifier: Modifier = Modifier) {
+fun TvTimeline(minutes: IntArray?, position: LocalDateTime?, scrub: LocalDateTime?, modifier: Modifier = Modifier, focused: Boolean = false) {
     val measure = rememberTextMeasurer()
     val labelStyle = TextStyle(color = Color(0xFFB8BEC8), fontSize = 16.sp)
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(position?.format(Clock) ?: "--:--:--", style = MaterialTheme.typography.titleLarge)
+            if (focused && scrub == null) Text(t(R.string.tv_timeline_hint), style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
             if (scrub != null) Text(t(R.string.tv_seek_to, scrub.format(Clock)), style = MaterialTheme.typography.titleLarge, color = Color(0xFFFFD54F))
         }
         Spacer(Modifier.height(6.dp))
@@ -47,6 +48,14 @@ fun TvTimeline(minutes: IntArray?, position: LocalDateTime?, scrub: LocalDateTim
                     if (minutes[m] == 0) { m++; continue }
                     var e = m; while (e < 1440 && minutes[e] != 0) e++
                     drawRect(Color(0xFF5B9DFF), Offset(w * m / 1440f, 0f), Size(w * (e - m) / 1440f, barH))
+                    m = e
+                }
+                // events (motion, bit 1 of the minute value): orange, taller than the recording so they can be seen and jumped to
+                m = 0
+                while (m < 1440) {
+                    if (minutes[m] and 2 == 0) { m++; continue }
+                    var e = m; while (e < 1440 && minutes[e] and 2 != 0) e++
+                    drawRect(Color(0xFFFF9800), Offset(w * m / 1440f, -3.dp.toPx()), Size(maxOf(w * (e - m) / 1440f, 3.dp.toPx()), barH + 6.dp.toPx()))
                     m = e
                 }
             }

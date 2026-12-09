@@ -15,3 +15,7 @@ fun Session.request(msg: Int, name: String, extra: JSONObject? = null): JSONObje
 
 /** Config group read (message 1042). Per-channel groups need the suffix `.[channel]`. */
 fun Session.configGet(name: String): Any? = request(1042, name).opt(name)
+
+/** The recorder's own clock (OPTimeQuery, message 1452). */
+fun Session.deviceTime(): java.time.LocalDateTime =
+    java.time.LocalDateTime.parse(request(1452, "OPTimeQuery").getString("OPTimeQuery"), TS_FMT)

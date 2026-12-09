@@ -13,6 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -28,6 +32,7 @@ import dev.xvreye.tv.Prefs
 import dev.xvreye.tv.R
 import dev.xvreye.tv.connect
 import dev.xvreye.tv.net.DvripError
+import dev.xvreye.tv.net.deviceTime
 import dev.xvreye.tv.net.Source
 import dev.xvreye.tv.net.Status
 import dev.xvreye.tv.net.StreamJob
@@ -65,6 +70,11 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
     var lastPos by remember { mutableStateOf<LocalDateTime?>(null) }
     var resumeAt by remember { mutableStateOf<LocalDateTime?>(null) }
     var scrub by remember { mutableStateOf<LocalDateTime?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    var recentOpen by remember { mutableStateOf(false) }
+    var clockOffset by remember { mutableStateOf(java.time.Duration.ZERO) }   // recorder clock minus this device's clock
+    var timelineFocus by remember { mutableStateOf(false) }
+    fun devNow(): LocalDateTime = LocalDateTime.now().plus(clockOffset)
     val job = remember(d) { StreamJob(d) }
     DisposableEffect(job) { onDispose { job.stop() } }
     LaunchedEffect(job.position) { job.position?.let { lastPos = it } }
@@ -72,19 +82,20 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
     fun startAt(t: LocalDateTime) { job.play(Source.Playback(ch, t, sub)); started = true; speedIdx = 1 }
     fun nowPos(): LocalDateTime? = job.positionNow(speedRates[speedIdx]) ?: lastPos
     fun seekTo(t: LocalDateTime) {
-        val c = t.coerceIn(day.atStartOfDay(), minOf(LocalDateTime.now(), day.plusDays(1).atStartOfDay().minusSeconds(1)))
+        val c = t.coerceIn(day.atStartOfDay(), minOf(devNow(), day.plusDays(1).atStartOfDay().minusSeconds(1)))
         if (!started) startAt(c) else job.seek(c)
     }
     fun switchChannel(delta: Int) { if (count > 1) { resumeAt = if (started) nowPos() else null; ch = (ch + delta).mod(count) } }
 
     // load the day map of this channel and day; start playing at the wanted time, or close to the newest recording
-    LaunchedEffect(ch, day) {
+    LaunchedEffect(ch, day, reload) {
         job.stop(); started = false; minutes = null; loadError = null; speedIdx = 1; scrub = null
         var map: IntArray? = null
         withContext(Dispatchers.IO) {
             try {
                 d.connect().use {
                     map = it.recordBitmap(ch, day)
+                    runCatching { it.deviceTime() }.getOrNull()?.let { dt -> clockOffset = java.time.Duration.between(LocalDateTime.now(), dt) }
                     if (SubInfo.byDevice[d.id] == null) SubInfo.byDevice[d.id] = runCatching { it.subRecorded() }.getOrNull() ?: BooleanArray(0)
                 }
                 val si = SubInfo.byDevice[d.id]
@@ -103,9 +114,10 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
 
     // scrubbing: the position moves on screen at once, the seek is sent when the key has rested for a moment
     LaunchedEffect(scrub) { scrub?.let { delay(700); scrub = null; seekTo(it) } }
-    fun scrubBy(dir: Int, repeat: Int) {
+    fun scrubBy(dir: Int, repeat: Int, coarse: Boolean = false) {
         val base = scrub ?: nowPos() ?: return
-        val step = when { repeat < 4 -> 10L; repeat < 12 -> 30L; repeat < 24 -> 60L; else -> 300L }
+        val step = if (coarse) when { repeat < 3 -> 60L; repeat < 8 -> 300L; repeat < 16 -> 900L; else -> 1800L }
+            else when { repeat < 4 -> 10L; repeat < 12 -> 30L; repeat < 24 -> 60L; else -> 300L }
         scrub = base.plusSeconds(dir * step)
     }
     fun nextRec(): LocalDateTime? {
@@ -119,6 +131,28 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
         val cur = (nowPos()?.takeIf { it.toLocalDate() == day }?.let { it.hour * 60 + it.minute } ?: 1440) - 1
         val i = (cur downTo 0).firstOrNull { m[it] != 0 && (it == 0 || m[it - 1] == 0) } ?: return null
         return day.atStartOfDay().plusMinutes(i.toLong())
+    }
+    // events = motion minutes of the day map (bit 1)
+    fun isEventStart(m: IntArray, i: Int) = m[i] and 2 != 0 && (maxOf(0, i - 3) until i).none { m[it] and 2 != 0 }   // motion less than 3 minutes apart is one event
+    fun nextEvent(): LocalDateTime? {
+        val m = minutes ?: return null
+        val cur = (nowPos()?.takeIf { it.toLocalDate() == day }?.let { it.hour * 60 + it.minute } ?: -1)
+        val i = (cur + 1 until 1440).firstOrNull { isEventStart(m, it) } ?: return null
+        return day.atStartOfDay().plusMinutes(i.toLong())
+    }
+    fun prevEvent(): LocalDateTime? {
+        val m = minutes ?: return null
+        // a few seconds into an event the previous press goes to its start; before that, to the one before
+        val p = nowPos()?.takeIf { it.toLocalDate() == day }
+        val cur = ((p?.let { it.hour * 60 + it.minute } ?: 1440) - (if (p != null && p.second < 20) 1 else 0)).coerceAtMost(1439)
+        val i = (cur downTo 0).firstOrNull { isEventStart(m, it) } ?: return null
+        return day.atStartOfDay().plusMinutes(i.toLong())
+    }
+    /** "Recent": N minutes back from the recorder's current time (reloads the day map so the newest minutes are in it). */
+    fun recent(min: Long) {
+        val target = devNow().minusMinutes(min)
+        recentOpen = false
+        resumeAt = target; day = target.toLocalDate(); reload++
     }
     fun togglePlay() {
         when {
@@ -136,7 +170,7 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
     val root = remember { FocusRequester() }
     val playButton = remember { FocusRequester() }
     LaunchedEffect(bar) { runCatching { if (bar) playButton.requestFocus() else root.requestFocus() } }
-    BackHandler(enabled = bar) { bar = false }
+    BackHandler(enabled = bar) { if (recentOpen) recentOpen = false else bar = false }
     val stripVisible = bar || scrub != null || job.status != Status.Playing
 
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().onPreviewKeyEvent { e ->
@@ -146,8 +180,8 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
             Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { togglePlay(); true }
             Key.MediaFastForward -> { scrubBy(1, 12); true }
             Key.MediaRewind -> { scrubBy(-1, 12); true }
-            Key.MediaNext -> { nextRec()?.let { seekTo(it) }; true }
-            Key.MediaPrevious -> { prevRec()?.let { seekTo(it) }; true }
+            Key.MediaNext -> { (nextEvent() ?: nextRec())?.let { seekTo(it) }; true }
+            Key.MediaPrevious -> { (prevEvent() ?: prevRec())?.let { seekTo(it) }; true }
             Key.ChannelUp -> { switchChannel(1); true }
             Key.ChannelDown -> { switchChannel(-1); true }
             else -> if (bar) false else when (e.key) {
@@ -168,9 +202,22 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
             Text(day.format(DayFmt), Modifier.pill(), style = MaterialTheme.typography.titleLarge, color = Color.White)
         }
         if (stripVisible) {
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (bar) 400.dp else 170.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE000000)))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (bar) 560.dp else 170.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE000000)))))
             Column(Modifier.align(Alignment.BottomCenter).padding(ScreenPadding), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                TvTimeline(minutes, job.position?.takeIf { it.toLocalDate() == day } ?: lastPos?.takeIf { it.toLocalDate() == day }, scrub, Modifier.fillMaxWidth())
+                val tlMod = if (bar) Modifier.fillMaxWidth()
+                    .onFocusChanged { timelineFocus = it.hasFocus }
+                    .border(3.dp, if (timelineFocus) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionLeft -> { scrubBy(-1, e.nativeKeyEvent.repeatCount, coarse = true); true }
+                            Key.DirectionRight -> { scrubBy(1, e.nativeKeyEvent.repeatCount, coarse = true); true }
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); true }
+                            else -> false
+                        }
+                    }.focusable().padding(10.dp)
+                else Modifier.fillMaxWidth()
+                TvTimeline(minutes, job.position?.takeIf { it.toLocalDate() == day } ?: lastPos?.takeIf { it.toLocalDate() == day }, scrub, tlMod, focused = bar && timelineFocus)
                 if (bar) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button({ prevRec()?.let { seekTo(it) } }) { Icon(Icons.Default.SkipPrevious, t(R.string.tv_prev_rec)) }
@@ -186,13 +233,28 @@ fun PlaybackScreen(d: Device, startChannel: Int, onBack: () -> Unit) {
                         Button({ wantSub = !sub; if (started) startAt(nowPos() ?: day.atStartOfDay()) }, enabled = subOk || sub) { Text(if (sub) "SD → HD" else "HD → SD") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button({ day = day.minusDays(1) }) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, t(R.string.prev_day)); Text(t(R.string.prev_day)) }
-                        Button({ day = day.plusDays(1) }, enabled = day < LocalDate.now()) { Text(t(R.string.next_day)); Icon(Icons.AutoMirrored.Filled.NavigateNext, t(R.string.next_day)) }
+                        Button({ prevEvent()?.let { seekTo(it) } }, enabled = prevEvent() != null) { Icon(Icons.Default.NotificationsActive, null); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.NavigateBefore, t(R.string.tv_prev_event)) }
+                        Button({ nextEvent()?.let { seekTo(it) } }, enabled = nextEvent() != null) { Icon(Icons.AutoMirrored.Filled.NavigateNext, t(R.string.tv_next_event)); Spacer(Modifier.width(4.dp)); Icon(Icons.Default.NotificationsActive, null) }
+                        Button({ recentOpen = !recentOpen }) { Icon(Icons.Default.History, null); Spacer(Modifier.width(6.dp)); Text(t(R.string.tv_recent) + if (recentOpen) " ▴" else " ▾") }
                         Spacer(Modifier.width(24.dp))
+                        Button({ day = day.minusDays(1) }) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, t(R.string.prev_day)); Text(t(R.string.prev_day)) }
+                        Button({ day = day.plusDays(1) }, enabled = day < devNow().toLocalDate()) { Text(t(R.string.next_day)); Icon(Icons.AutoMirrored.Filled.NavigateNext, t(R.string.next_day)) }
+                    }
+                    if (recentOpen) {
+                        val first = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(1L, 2L, 5L, 10L).forEachIndexed { i, n ->
+                                Button({ recent(n) }, if (i == 0) Modifier.focusRequester(first) else Modifier) { Text(t(R.string.tv_recent_n, n.toInt())) }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button({ switchChannel(-1) }, enabled = count > 1) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, null); Text(t(R.string.channel_n, (ch - 1).mod(count) + 1)) }
                         Button({ switchChannel(1) }, enabled = count > 1) { Text(t(R.string.channel_n, (ch + 1).mod(count) + 1)); Icon(Icons.AutoMirrored.Filled.NavigateNext, null) }
                     }
-                    Text(t(R.string.tv_hint_play), style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
+                    Text(t(R.string.tv_legend), style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
+                    if (!recentOpen) Text(t(R.string.tv_hint_play), style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
                 }
             }
         }
